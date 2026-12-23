@@ -31,19 +31,43 @@ if (!selected.length || selected.some(name => !checks.some(([known]) => name ===
 }
 const server = await preview({ configFile: false, build: { outDir: fixture ? 'node_modules/.cache/production-preview' : 'dist' }, preview: { host: '127.0.0.1', port: 4196, strictPort: true } })
 const baseURL = 'http://127.0.0.1:4196/'
+async function runCheck(name, args) {
+  const child = spawn(process.execPath, args, { windowsHide: true, env: { ...process.env,
+    PERFORMANCE_TEST_URL: baseURL, PROJECTS_TEST_URL: baseURL, HOME_EDITORIAL_TEST_URL: baseURL,
+    PROJECT_TRANSITION_TEST_URL: baseURL, NAV_TEST_URL: baseURL, FOCUS_TEST_URL: baseURL,
+    ABOUT_TEST_URL: baseURL, HOMEPAGE_TEST_URL: baseURL, FOOTER_TEST_URL: baseURL, LEARNING_TEST_URL: baseURL,
+  } })
+  let text = ''
+  let stalled = false
+  let hasErrors = false
+  // Browser evaluation and teardown can hang beyond Playwright's locator timeout.
+  const watchdog = fixture && process.env.CI ? setTimeout(() => {
+    console.error(`${name} produced no output for 180s`)
+    stalled = child.kill('SIGKILL')
+  }, 180_000) : null
+  const collect = data => {
+    text += data
+    watchdog?.refresh()
+  }
+  child.stdout.on('data', collect)
+  child.stderr.on('data', data => { hasErrors = true; collect(data) })
+  try {
+    const code = await new Promise((resolve, reject) => { child.on('close', resolve); child.on('error', reject) })
+    return { code, text, retry: stalled && code === null && !hasErrors }
+  } finally { clearTimeout(watchdog) }
+}
 const results = []
 await mkdir(output, { recursive: true })
 try {
   for (const [name, args] of checks.filter(([name]) => selected.includes(name))) {
-    const child = spawn(process.execPath, args, { windowsHide: true, env: { ...process.env,
-      PERFORMANCE_TEST_URL: baseURL, PROJECTS_TEST_URL: baseURL, HOME_EDITORIAL_TEST_URL: baseURL,
-      PROJECT_TRANSITION_TEST_URL: baseURL, NAV_TEST_URL: baseURL, FOCUS_TEST_URL: baseURL,
-      ABOUT_TEST_URL: baseURL, HOMEPAGE_TEST_URL: baseURL, FOOTER_TEST_URL: baseURL, LEARNING_TEST_URL: baseURL,
-    } })
-    let text = ''
-    child.stdout.on('data', data => { text += data })
-    child.stderr.on('data', data => { text += data })
-    const code = await new Promise((resolve, reject) => { child.on('close', resolve); child.on('error', reject) })
+    console.log(`RUN: ${name}`)
+    let { code, text, retry } = await runCheck(name, args)
+    if (retry) {
+      console.warn(`Restarting stalled check once: ${name}`)
+      const next = await runCheck(name, args)
+      code = next.code
+      text += '\n--- Restart after inactivity ---\n' + next.text
+    }
     await writeFile(`${output}/${name}.log`, clean(text))
     results.push({ name, code })
     console.log(`${code === 0 ? 'PASS' : 'FAIL'}: ${name}`)

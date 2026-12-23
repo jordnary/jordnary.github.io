@@ -142,9 +142,10 @@ export async function runChecks(browser) {
     await page.mouse.move(500, 300)
     await page.waitForTimeout(250)
     assert.equal(requests.some(path => modulePattern('ContactPage').test(path)), false)
-    await target.hover()
-    await target.focus()
-    await page.waitForResponse(response => modulePattern('ContactPage').test(response.url()))
+    await Promise.all([
+      page.waitForResponse(response => modulePattern('ContactPage').test(response.url())),
+      target.hover().then(() => target.focus()),
+    ])
     await page.waitForTimeout(150)
     assert.equal(await page.locator('.home-editorial').count(), 1)
     await target.click()
@@ -224,8 +225,10 @@ export async function runChecks(browser) {
       await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
       await home(page)
       const target = await link(page, path)
-      await target.focus()
-      await page.waitForResponse(response => modulePattern(name).test(response.url()))
+      await Promise.all([
+        page.waitForResponse(response => modulePattern(name).test(response.url())),
+        target.focus(),
+      ])
       await page.waitForTimeout(400)
       await page.evaluate(() => {
         window.__loadingNotices = 0
