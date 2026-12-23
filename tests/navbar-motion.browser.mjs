@@ -12,6 +12,8 @@ export async function runNavbarMotionChecks(browser, baseURL, pass) {
   const samplePanel = (section, action) => page.evaluate(async ({ section, action }) => {
     const header = document.querySelector('.nav-shell')
     const panel = document.querySelector(`#nav-panel-${section}`)
+    const toggle = document.querySelector(`#nav-toggle-${section}`)
+    const arrow = toggle.querySelector('.nav-chevron')
     const frames = []
     const sample = () => ({
       height: parseFloat(getComputedStyle(header).getPropertyValue('--nav-panel-height')),
@@ -22,27 +24,33 @@ export async function runNavbarMotionChecks(browser, baseURL, pass) {
       surfaceOpacity: Number(getComputedStyle(header, '::after').opacity),
       opacity: Number(getComputedStyle(panel.querySelector('.nav-mega-content')).opacity),
       transform: getComputedStyle(panel.querySelector('.nav-mega-content')).transform,
-      arrowAngle: Math.acos(Math.max(-1, Math.min(1, new DOMMatrixReadOnly(getComputedStyle(document.querySelector(`#nav-toggle-${section} .nav-chevron`)).transform).a))) * 180 / Math.PI,
+      arrowAngle: Math.acos(Math.max(-1, Math.min(1, new DOMMatrixReadOnly(getComputedStyle(arrow).transform).a))) * 180 / Math.PI,
       display: getComputedStyle(panel).display,
       hidden: panel.hidden,
       inert: panel.inert,
       documentTop: document.querySelector('main').getBoundingClientRect().top + scrollY,
     })
     frames.push(sample())
-    const toggle = document.querySelector(`#nav-toggle-${section}`)
     if (action === 'hover') toggle.closest('.nav-item').dispatchEvent(new PointerEvent('pointerover', {
       bubbles: true, pointerType: 'mouse', relatedTarget: document.body,
     }))
     else toggle.click()
     const start = performance.now()
     let reversed = false
-    while (performance.now() - start < 240) {
+    // A busy renderer can start the CSS transition several frames after the input.
+    while (true) {
       await new Promise(resolve => requestAnimationFrame(resolve))
       frames.push(sample())
-      if (action === 'reverse' && !reversed && performance.now() - start > 65) {
-        document.querySelector(`#nav-toggle-${section}`).click()
+      const elapsed = performance.now() - start
+      if (action === 'reverse' && !reversed && elapsed > 65) {
+        toggle.click()
         reversed = true
+        continue
       }
+      const transition = arrow.getAnimations().find(a => a.transitionProperty === 'transform')
+      if (transition && transition.effect.getComputedTiming().endTime > 240) throw new Error('Chevron transition exceeds 240ms')
+      if (elapsed >= 240 && !transition) break
+      if (elapsed > 1000) throw new Error(`Chevron did not settle during ${action}`)
     }
     return frames
   }, { section, action })

@@ -288,6 +288,8 @@ try {
       await page.keyboard.press('Escape')
       await page.locator('.site-search-backdrop').waitFor({ state: 'detached' })
       if ([5, 10, 20].includes(i)) {
+        // Let Chromium paint the removal before collecting detached dialog nodes.
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
         await cdp.send('HeapProfiler.collectGarbage')
         cycles.push({ cycle: i, ...(await cdp.send('Memory.getDOMCounters')),
           heap: (await cdp.send('Runtime.getHeapUsage')).usedSize,
@@ -295,8 +297,8 @@ try {
       }
     }
     assert.equal(requests.filter(url => featurePattern.test(url)).length, 0)
-    assert.ok(cycles.at(-1).nodes <= cycles[0].nodes + 10)
-    assert.ok(cycles.at(-1).jsEventListeners <= cycles[0].jsEventListeners + 5)
+    assert.ok(cycles.at(-1).nodes <= cycles[0].nodes + 10, `Retained DOM nodes: ${cycles.map(c => c.nodes)}`)
+    assert.ok(cycles.at(-1).jsEventListeners <= cycles[0].jsEventListeners + 5, `Retained listeners: ${cycles.map(c => c.jsEventListeners)}`)
     await writeFile(`${output}/cycles.json`, JSON.stringify(cycles, null, 2))
   })
   pass('Twenty open/type/close cycles keep feature requests, DOM nodes and listeners bounded')
