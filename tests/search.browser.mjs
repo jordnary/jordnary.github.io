@@ -18,6 +18,13 @@ async function run(fn, device = {}, connection) {
 }
 const open = page => page.keyboard.press('Control+k')
 const ready = page => page.locator('.site-search-result').first().waitFor()
+async function selectByPointer(page, index) {
+  const result = page.locator('.site-search-result').nth(index)
+  await result.dispatchEvent('mousemove')
+  // React can commit a mousemove update after dispatchEvent returns.
+  await page.locator(`.site-search-input[aria-activedescendant="site-search-result-${index}"]`).waitFor()
+  assert.equal(await result.getAttribute('aria-selected'), 'true')
+}
 try {
   await mkdir(output, { recursive: true })
   await run(async (page, requests) => {
@@ -215,8 +222,7 @@ try {
       return row.top >= list.top - 1 && row.bottom <= list.bottom + 1
     }), true)
     const resultsTop = await page.locator('.site-search-results').evaluate(el => el.scrollTop)
-    await page.locator('.site-search-result').first().dispatchEvent('mousemove')
-    await page.waitForTimeout(80)
+    await selectByPointer(page, 0)
     assert.equal(await page.locator('.site-search-results').evaluate(el => el.scrollTop), resultsTop,
       'Pointer selection must not start a scroll into view')
     assert.equal(await read(), before, 'Pointer selection never scrolls the background')
@@ -236,8 +242,7 @@ try {
     assert.equal(await input.getAttribute('aria-activedescendant'), `site-search-result-${count - 1}`)
     await input.press('ArrowDown')
     assert.equal(await input.getAttribute('aria-activedescendant'), 'site-search-result-0')
-    await page.locator('.site-search-result').nth(1).dispatchEvent('mousemove')
-    assert.equal(await input.getAttribute('aria-activedescendant'), 'site-search-result-1')
+    await selectByPointer(page, 1)
     await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
     assert.equal(await page.locator('.site-search-backdrop').count(), 1, 'IME confirmation must not activate a result')
     await input.fill('no-such-query-12345')

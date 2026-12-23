@@ -132,20 +132,19 @@ export async function runPageLoadingChecks(browser, baseURL, report = () => {}) 
       assert.equal(await page.locator(`${feedback} a, ${feedback} button`).count(), 0, 'The small notice has no extra actions')
       assert.equal(await panel.getAttribute('aria-label'), '关闭页面加载失败提示')
       await page.waitForTimeout(260)
-      const settled = await panel.boundingBox()
       assert.equal(await panel.evaluate(node => getComputedStyle(node).animationName), reducedMotion === 'reduce' ? 'none' : 'page-load-enter')
       const width = () => page.locator('.page-load-feedback-countdown').evaluate(node => node.getBoundingClientRect().width)
       const initialWidth = await width()
       await page.waitForTimeout(1200)
       assert.ok(await width() < initialWidth * 0.9, 'The bottom countdown visibly shrinks')
       assert.equal(await page.evaluate(() => window.__feedbackMax), 1)
-      // Capture the actual press and rebound frames before the outward slide.
-      await page.evaluate(() => {
-        window.__pressScales = []
-        const panel = document.querySelector('.page-load-feedback')
+      // The 180ms exit can finish between locator polls. Sample both phases in the page.
+      if (reducedMotion === 'no-preference') await panel.evaluate(panel => {
+        const motion = window.__noticeMotion = { scales: [], startX: panel.getBoundingClientRect().x, closingX: [] }
         const sample = () => {
           if (!panel.isConnected) return
-          if (panel.dataset.state === 'pressing') window.__pressScales.push(new DOMMatrix(getComputedStyle(panel).transform).a)
+          if (panel.dataset.state === 'pressing') motion.scales.push(new DOMMatrix(getComputedStyle(panel).transform).a)
+          if (panel.dataset.state === 'closing') motion.closingX.push(panel.getBoundingClientRect().x)
           requestAnimationFrame(sample)
         }
         requestAnimationFrame(sample)
@@ -153,17 +152,13 @@ export async function runPageLoadingChecks(browser, baseURL, report = () => {}) 
       await panel.focus()
       if (startup) await page.keyboard.press('Enter')
       else await panel.tap()
+      await page.locator(feedback).waitFor({ state: 'detached' })
       if (reducedMotion === 'no-preference') {
-        assert.equal(await page.locator(feedback).getAttribute('data-state'), 'pressing')
-        await page.locator(`${feedback}[data-state="closing"]`).waitFor()
-        await page.waitForTimeout(65)
-        const leaving = await page.locator(feedback).boundingBox()
-        assert.ok(leaving && leaving.x > settled.x, 'Dismissal slides back toward the right edge')
-        const scales = await page.evaluate(() => window.__pressScales)
+        const { scales, startX, closingX } = await page.evaluate(() => window.__noticeMotion)
         assert.ok(Math.min(...scales) < 0.97, 'Manual dismissal compresses the button')
         assert.ok(Math.max(...scales) > 1.01, 'The button rebounds before sliding out')
+        assert.ok(closingX.some(x => x > startX), 'Dismissal slides back toward the right edge')
       }
-      await page.locator(feedback).waitFor({ state: 'detached' })
       assert.ok(await page.evaluate(() => performance.now()) - started < 5000)
       assert.equal(await page.evaluate(() => Boolean(window.__sitePageFailure)), false)
     }, { reducedMotion, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
